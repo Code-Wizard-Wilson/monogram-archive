@@ -25,10 +25,150 @@ background-size:275% 100%,100% 100%;background-position:13% center,0 0;backgroun
 @keyframes spectrum{from{background-position:0% center,0 0}to{background-position:73% center,0 0}}
 @media(prefers-reduced-motion:reduce){.glyph,.ink{animation:none}.ink{background-position:73% center,0 0}}
 @media(forced-colors:active){.ink{color:CanvasText;-webkit-text-fill-color:CanvasText;background:none;filter:none}}
+main{grid-template-rows:1fr auto;row-gap:2.5rem;padding:clamp(1rem,4vw,3rem)}
+.scene{display:grid;justify-items:center;align-content:center;width:100%;padding-block:clamp(1rem,5vh,4rem)}
+h1{font-size:clamp(2rem,14vw,10rem)}
+.signature,.eyebrow,.counter{font:500 .68rem/1.5 system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#606077}
+.signature{align-self:end;text-align:center}
+.writing{width:min(100%,29rem);margin-top:.7rem}
+.entry-label,.card-label{display:block;text-align:center;margin:0 0 .85rem}
+.paper{position:relative;padding:1.15rem;border:1px solid #e1ddeb;border-radius:1rem;background:linear-gradient(145deg,#fff,#f8f6ff 67%,#fdf7f4);box-shadow:0 20px 55px -39px #5b42a3,inset 0 1px #fff}
+.paper:focus-within{border-color:#9c85d5}
+textarea{display:block;width:100%;min-height:4.7rem;max-height:14rem;resize:vertical;border:0;background:transparent;color:var(--top);font:500 clamp(1.09rem,4vw,1.34rem)/1.45 Goeist,Georgia,serif;text-align:center;padding:.5rem .3rem}
+textarea::placeholder{color:#69667b}
+textarea:focus{outline:none}
+.form-foot,.actions{display:flex;align-items:center;justify-content:space-between;gap:.55rem;flex-wrap:wrap}
+.counter{font-variant-numeric:tabular-nums;letter-spacing:.05em}
+button{cursor:pointer;border:none;border-radius:99px;background:#28213d;color:#fff;padding:.68rem 1rem;font:600 .79rem/1.25 system-ui,sans-serif;min-height:44px}
+button:disabled{opacity:.52;cursor:default}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #6541b4;outline-offset:3px}
+.quiet{color:#48415c;background:transparent;border:1px solid #d5cfe3}
+small{display:block;text-align:center;margin:.9rem 0 0;color:#605b70;font:.72rem/1.45 system-ui,sans-serif}
+article{text-align:center;isolation:isolate;overflow:hidden;padding:clamp(1.3rem,5vw,2.6rem) 1rem}
+article:before{content:"";position:absolute;inset:-70%;z-index:-1;background:conic-gradient(from 100deg,transparent 0 39%,#d1c7ff70 45%,#fff9 49%,#f4bca663 52%,transparent 57%);transform:translateX(42%);animation:shine 1.65s both;pointer-events:none}
+@keyframes shine{from{transform:translateX(-40%)}to{transform:translateX(42%)}}
+.writing .arrival{animation:unfold .55s cubic-bezier(.22,.8,.24,1) both}
+@keyframes unfold{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:none}}
+.message{margin:.75rem auto .5rem;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext;font:550 clamp(1.35rem,5vw,2.3rem)/1.22 Goeist,Georgia,serif}
+.actions{justify-content:center;margin-top:1rem}
+#share-box{margin:.65rem auto 0;width:100%;padding:.55rem;border:1px solid #d5cfe3;border-radius:.5rem;background:white;color:#28213d}
+#status{min-height:1.2em;margin-top:.65rem}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){.writing .arrival,article:before{animation:none}}
+@media(forced-colors:active){button,.paper{border:1px solid ButtonText}}
 </style>
 </head>
 <body>
-<main><h1><span class="sr">happy end</span><span class="glass" aria-hidden="true"><span class="glyph" style="--i:0"><span class="ink">h</span></span><span class="glyph" style="--i:1"><span class="ink">a</span></span><span class="glyph" style="--i:2"><span class="ink">p</span></span><span class="glyph" style="--i:3"><span class="ink">p</span></span><span class="glyph" style="--i:4"><span class="ink">y</span></span><span class="gap"></span><span class="glyph" style="--i:6"><span class="ink">e</span></span><span class="glyph" style="--i:7"><span class="ink">n</span></span><span class="glyph" style="--i:8"><span class="ink">d</span></span></span></h1></main>
+<main><div class="scene"><h1><span class="sr">happy end</span><span class="glass" aria-hidden="true"><span class="glyph" style="--i:0"><span class="ink">h</span></span><span class="glyph" style="--i:1"><span class="ink">a</span></span><span class="glyph" style="--i:2"><span class="ink">p</span></span><span class="glyph" style="--i:3"><span class="ink">p</span></span><span class="glyph" style="--i:4"><span class="ink">y</span></span><span class="gap"></span><span class="glyph" style="--i:6"><span class="ink">e</span></span><span class="glyph" style="--i:7"><span class="ink">n</span></span><span class="glyph" style="--i:8"><span class="ink">d</span></span></span></h1>
+<div class="writing">
+  <form id="composer" hidden>
+    <label class="eyebrow entry-label" for="note">Write a happy ending</label>
+    <div class="paper">
+      <textarea id="note" rows="2" maxlength="180" placeholder="And then, something good happened…" aria-describedby="privacy"></textarea>
+      <div class="form-foot"><span class="counter" id="counter" aria-hidden="true">0 / 180</span><button id="fold" type="submit" disabled>Fold into a card</button></div>
+    </div>
+    <small id="privacy">Nothing is posted. Only share what you want someone else to read.</small>
+  </form>
+  <div id="envelope" hidden>
+    <article class="paper arrival">
+      <p class="eyebrow card-label">A little note</p>
+      <button id="open" type="button">Open your card</button>
+    </article>
+    <div class="actions"><button class="quiet" id="new" type="button">Write your own</button></div>
+  </div>
+  <div id="card" hidden>
+    <article class="paper arrival">
+      <h2 tabindex="-1" id="card-title" class="eyebrow card-label">A happy ending</h2>
+      <p id="message" class="message" dir="auto"></p>
+    </article>
+    <div class="actions">
+      <button id="share" type="button">Copy card link</button>
+      <button id="edit" type="button" class="quiet">Edit note</button>
+    </div>
+    <input id="share-box" aria-label="Card link" readonly hidden>
+    <small id="status" role="status"></small>
+  </div>
+</div>
+</div><footer class="signature">Monogram · Happy End</footer></main>
+<script>
+(() => {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const composer = byId('composer');
+  const note = byId('note');
+  const envelope = byId('envelope');
+  const card = byId('card');
+  const status = byId('status');
+  const shareBox = byId('share-box');
+  const views = [composer, envelope, card];
+  let message = '';
+  let received = false;
+
+  function route(view, focus) {
+    for (const section of views) section.hidden = section !== view;
+    status.textContent = '';
+    shareBox.hidden = true;
+    if (focus) focus.focus();
+  }
+
+  function updateCount() {
+    byId('counter').textContent = note.value.length + ' / 180';
+    byId('fold').disabled = !note.value.trim();
+  }
+
+  function startWriting() {
+    if (received) {
+      history.replaceState(null, '', location.pathname + location.search);
+      received = false;
+      note.value = '';
+      message = '';
+    }
+    updateCount();
+    route(composer, note);
+  }
+
+  function showCard() {
+    byId('message').textContent = message;
+    byId('edit').textContent = received ? 'Write your own' : 'Edit note';
+    route(card, byId('card-title'));
+  }
+
+  function readCard() {
+    const incoming = new URLSearchParams(location.hash.slice(1)).get('card');
+    received = Boolean(incoming && incoming.length <= 180 && incoming.trim());
+    message = received ? incoming : '';
+    route(received ? envelope : composer);
+    updateCount();
+  }
+
+  note.addEventListener('input', updateCount);
+  composer.addEventListener('submit', event => {
+    event.preventDefault();
+    message = note.value.slice(0, 180).trim();
+    if (message) showCard();
+  });
+
+  byId('open').addEventListener('click', showCard);
+  byId('new').addEventListener('click', startWriting);
+  byId('edit').addEventListener('click', startWriting);
+  byId('share').addEventListener('click', async () => {
+    const link = new URL(location.pathname, location.origin);
+    link.hash = new URLSearchParams({card: message}).toString();
+    try {
+      await navigator.clipboard.writeText(link.href);
+      status.textContent = 'Link copied. Anyone with it can open your card.';
+    } catch {
+      shareBox.value = link.href;
+      shareBox.hidden = false;
+      shareBox.focus();
+      shareBox.select();
+      status.textContent = 'Copy the selected link to share your card.';
+    }
+  });
+  window.addEventListener('hashchange', readCard);
+  readCard();
+})();
+</script>
 </body>
 </html>
 
