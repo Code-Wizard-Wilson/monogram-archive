@@ -56,6 +56,41 @@ article:before{content:"";position:absolute;inset:-70%;z-index:-1;background:con
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){.writing .arrival,article:before{animation:none}}
 @media(forced-colors:active){button,.paper{border:1px solid ButtonText}}
+/* The note leads; flap and glint follow it. */
+.writing{position:relative}
+.mail{position:relative;width:min(78vw,16.75rem);height:8.8rem;isolation:isolate;perspective:38rem;margin-inline:auto;filter:drop-shadow(0 13px 15px #30204a20)}
+.mail-back,.mail-front,.mail-flap,.mail-letter{position:absolute}
+.mail-back,.mail-front,.mail-flap{inset:0;border-radius:.72rem}
+.mail-back{background:#e5dff2;border:1px solid #d5c9e8}
+.mail-front{z-index:3;clip-path:polygon(0 4%,50% 63%,100% 4%,100% 100%,0 100%);background:linear-gradient(147deg,#f9f6fc 5%,#e0d7ef 68%,#f9ecea);border:1px solid #d5c9e8}
+.mail-flap{height:74%;z-index:4;clip-path:polygon(0 0,100% 0,100% 12%,53% 96%,50% 100%,47% 96%,0 12%);background:linear-gradient(160deg,#fff 5%,#eae2f6 85%);transform-origin:top}
+.mail-letter{z-index:1;inset:auto .75rem .4rem;height:7.6rem;border-radius:.42rem;background:linear-gradient(125deg,#fff 12%,#f8f2fd);border:1px solid #e8dfef;box-shadow:0 4px 12px #23143e18;display:grid;place-items:center}
+.mail-letter::after{content:"";width:57%;height:1.55rem;background:linear-gradient(#c9bcdf 0 2px,transparent 2px 9px,#d8cce8 9px 11px,transparent 11px 18px,#e6dbed 18px 20px,transparent 20px);border-radius:1px}
+.mail-seal{position:absolute;z-index:5;top:51%;left:50%;display:grid;place-items:center;width:2.1rem;height:2.1rem;border-radius:50%;background:#c9b9e6;color:#423559;transform:translateX(-50%);box-shadow:inset 0 1px 2px #fff9,0 1px 3px #31244440;font:550 1rem Goeist,serif}
+.envelope-preview{display:grid;justify-items:center;gap:1rem;padding:1.15rem 0 0;margin:0;text-align:center}
+.envelope-preview .card-label{margin-bottom:0}
+#fold-scene{position:absolute;inset:.2rem 0 auto;z-index:2;display:grid;place-items:center;min-height:12.5rem;pointer-events:none}
+.folding #composer .paper{pointer-events:none;animation:paper-fold 410ms cubic-bezier(.36,0,.2,1) both}
+.folding #fold-scene .mail{animation:mail-in 410ms cubic-bezier(.2,.8,.2,1) both}
+.folding #fold-scene .mail-flap{animation:flap-shut 270ms 115ms cubic-bezier(.4,0,.25,1) both}
+.folding #fold-scene .mail-seal{animation:seal-in 115ms 295ms ease-out both}
+.opening .mail-flap{animation:flap-open 190ms cubic-bezier(.2,.8,.2,1) both}
+.opening .mail-letter{animation:letter-out 360ms 110ms cubic-bezier(.2,.8,.2,1) both;z-index:2}
+.opening .mail-seal{animation:seal-out 110ms ease-out both}
+.opening .mail{animation:mail-away 120ms 365ms ease-out both}
+article:before{animation:none}
+article.revealed:before{animation:shine 690ms 210ms cubic-bezier(.15,.75,.22,1) both}
+#link-notice{margin:.65rem auto 0}
+#status:empty{min-height:0;margin:0}
+@keyframes paper-fold{0%{opacity:1;transform:none}52%{opacity:.9;transform:translateY(.6rem) perspective(32rem) rotateX(-54deg) scale(.8,.77)}100%{opacity:0;transform:translateY(1.3rem) perspective(32rem) rotateX(-80deg) scale(.55,.3)}}
+@keyframes mail-in{0%{opacity:0;transform:translateY(.8rem) scale(.83)}33%{opacity:0}67%{opacity:1}100%{opacity:1;transform:none}}
+@keyframes flap-shut{from{transform:rotateX(165deg)}to{transform:rotateX(0)}}
+@keyframes flap-open{0%{transform:rotateX(0)}52%{z-index:4}53%,100%{z-index:0}100%{transform:rotateX(167deg)}}
+@keyframes letter-out{0%{transform:none}72%{transform:translateY(-68%)}100%{transform:translateY(-92%) scale(1.08);opacity:.28}}
+@keyframes seal-in{from{opacity:0;transform:translateX(-50%) scale(.6)}to{opacity:1;transform:translateX(-50%) scale(1)}}
+@keyframes seal-out{to{opacity:0;transform:translateX(-50%) scale(.8)}}
+@keyframes mail-away{to{opacity:0;transform:translateY(.45rem)}}
+@media(prefers-reduced-motion:reduce){.writing *,.writing article.revealed:before{animation:none!important}}
 </style>
 </head>
 <body>
@@ -69,11 +104,13 @@ article:before{content:"";position:absolute;inset:-70%;z-index:-1;background:con
     </div>
     <small id="privacy">Nothing is posted. Only share what you want someone else to read.</small>
   </form>
+  <div id="fold-scene" hidden aria-hidden="true"><div class="mail" aria-hidden="true"><div class="mail-back"></div><div class="mail-letter"></div><div class="mail-front"></div><div class="mail-flap"></div><div class="mail-seal">m</div></div></div>
   <div id="envelope" hidden>
-    <article class="paper arrival">
+    <div class="envelope-preview">
       <p class="eyebrow card-label">A little note</p>
+      <div class="mail" aria-hidden="true"><div class="mail-back"></div><div class="mail-letter"></div><div class="mail-front"></div><div class="mail-flap"></div><div class="mail-seal">m</div></div>
       <button id="open" type="button">Open your card</button>
-    </article>
+    </div>
     <div class="actions"><button class="quiet" id="new" type="button">Write your own</button></div>
   </div>
   <div id="card" hidden>
@@ -82,9 +119,10 @@ article:before{content:"";position:absolute;inset:-70%;z-index:-1;background:con
       <p id="message" class="message" dir="auto"></p>
     </article>
     <div class="actions">
-      <button id="share" type="button">Copy card link</button>
+      <button id="share" type="button" aria-describedby="link-notice">Copy card link</button>
       <button id="edit" type="button" class="quiet">Edit note</button>
     </div>
+    <small id="link-notice">Anyone with the link can open this card.</small>
     <input id="share-box" aria-label="Card link" readonly hidden>
     <small id="status" role="status"></small>
   </div>
@@ -103,8 +141,41 @@ article:before{content:"";position:absolute;inset:-70%;z-index:-1;background:con
   const views = [composer, envelope, card];
   let message = '';
   let received = false;
+  const writing = document.querySelector('.writing');
+  const foldScene = byId('fold-scene');
+  const cardPaper = card.querySelector('article');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let afterMotion = null;
+
+  function clearMotion() {
+    clearTimeout(afterMotion);
+    afterMotion = null;
+    writing.classList.remove('folding', 'opening');
+    foldScene.hidden = true;
+    byId('open').disabled = false;
+    byId('new').disabled = false;
+    note.readOnly = false;
+    updateCount();
+  }
+
+  function animateThenReveal(kind) {
+    if (afterMotion !== null) return;
+    if (reduceMotion.matches) { showCard(); return; }
+    writing.classList.add(kind);
+    if (kind === 'folding') {
+      foldScene.hidden = false;
+      byId('fold').disabled = true;
+      note.readOnly = true;
+    } else {
+      byId('open').disabled = true;
+      byId('new').disabled = true;
+    }
+    afterMotion = setTimeout(showCard, kind === 'folding' ? 410 : 485);
+  }
 
   function route(view, focus) {
+    clearMotion();
+    if (view !== card) cardPaper.classList.remove('revealed');
     for (const section of views) section.hidden = section !== view;
     status.textContent = '';
     shareBox.hidden = true;
@@ -130,6 +201,7 @@ article:before{content:"";position:absolute;inset:-70%;z-index:-1;background:con
   function showCard() {
     byId('message').textContent = message;
     byId('edit').textContent = received ? 'Write your own' : 'Edit note';
+    cardPaper.classList.add('revealed');
     route(card, byId('card-title'));
   }
 
@@ -145,10 +217,10 @@ article:before{content:"";position:absolute;inset:-70%;z-index:-1;background:con
   composer.addEventListener('submit', event => {
     event.preventDefault();
     message = note.value.slice(0, 180).trim();
-    if (message) showCard();
+    if (message) animateThenReveal('folding');
   });
 
-  byId('open').addEventListener('click', showCard);
+  byId('open').addEventListener('click', () => animateThenReveal('opening'));
   byId('new').addEventListener('click', startWriting);
   byId('edit').addEventListener('click', startWriting);
   byId('share').addEventListener('click', async () => {
@@ -156,7 +228,7 @@ article:before{content:"";position:absolute;inset:-70%;z-index:-1;background:con
     link.hash = new URLSearchParams({card: message}).toString();
     try {
       await navigator.clipboard.writeText(link.href);
-      status.textContent = 'Link copied. Anyone with it can open your card.';
+      status.textContent = 'Link copied.';
     } catch {
       shareBox.value = link.href;
       shareBox.hidden = false;
