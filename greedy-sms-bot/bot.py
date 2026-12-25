@@ -112,14 +112,43 @@ def say(text, rows=None):
     tg("sendMessage", {"chat_id": OWNER, "text": text,
                        "reply_markup": {"inline_keyboard": home() if rows is None else rows}})
 
+def live_price(country):
+    data = greedy("/activations/getPrices", {"country": country, "service": "tg", "page": 1, "pageSize": 100})
+    available = []
+    for entry in data["countries"]:
+        if int(entry["country"]) != country:
+            continue
+        for item in entry["services"]:
+            if item.get("name", "").strip().lower() not in {"tg", "telegram"}:
+                continue
+            offers = item.get("priceRange") or [item]
+            for offer in offers:
+                try:
+                    price = Decimal(str(offer["price"]))
+                    if price.is_finite() and price > 0 and int(offer["count"]) > 0:
+                        available.append(price)
+                except (KeyError, TypeError, ValueError, ArithmeticError):
+                    continue
+    return min(available, default=None)
+
 def choose_limit(country, cap):
     global pending, custom_country
+    pending = None
     custom_country = None
+    actual = live_price(country)
+    retry = [[button("Проверить снова", f"recheck:{country}:{cap:g}"),
+              button("Другой лимит", f"country:{country}")], *home()]
+    if actual is None:
+        say(f"Greedy SMS не показывает доступных SMS-номеров для страны {country}. Ничего не куплено.", retry)
+        return
+    if actual > cap:
+        say(f"По данным API, минимальная цена с остатком — {actual:g} ₽, это выше лимита {cap:g} ₽. Ничего не куплено.", retry)
+        return
     nonce = secrets.token_hex(8)
     body = {"service": "tg", "country": country, "verificationType": 1,
             "max": True, "maxPrice": float(cap)}
     pending = (nonce, time.monotonic() + 180, body)
-    say(f"Один номер для Telegram, страна {country}, не дороже {cap:g} ₽.",
+    say(f"Один SMS-номер для Telegram, страна {country}. Сейчас API показывает от {actual:g} ₽; лимит {cap:g} ₽. Наличие может измениться.",
         [[button(f"Подтвердить до {cap:g} ₽", "confirm:" + nonce)], *home()])
 
 def launch_confirm(nonce):
@@ -200,6 +229,10 @@ def menu(update):
         elif re.fullmatch(r"cap:\d{1,4}:(5|6|10|15|25|50)", action):
             _, country, cap = action.split(":")
             choose_limit(int(country), Decimal(cap))
+        elif re.fullmatch(r"recheck:\d{1,4}:\d{1,3}(?:\.\d{1,2})?", action):
+            _, country, limit = action.split(":")
+            if 0 < Decimal(limit) <= 100:
+                choose_limit(int(country), Decimal(limit))
         elif re.fullmatch(r"confirm:[0-9a-f]{16}", action):
             launch_confirm(action.split(":")[1])
         elif re.fullmatch(r"(cancel|again):\d{1,20}", action):
