@@ -98,6 +98,126 @@ def handle(update):
         reply = "Неожиданный ответ API. Проверь статус в Greedy SMS перед повтором."
     tg("sendMessage", {"chat_id": OWNER, "text": reply})
 
+
+last_orders = {}
+custom_country = None
+
+def button(label, action):
+    return {"text": label, "callback_data": action}
+
+def home():
+    return [[button("💳 Баланс", "balance"), button("📱 Купить номер", "catalog")]]
+
+def say(text, rows=None):
+    tg("sendMessage", {"chat_id": OWNER, "text": text,
+                       "reply_markup": {"inline_keyboard": home() if rows is None else rows}})
+
+def choose_limit(country, cap):
+    global pending, custom_country
+    custom_country = None
+    nonce = secrets.token_hex(8)
+    body = {"service": "tg", "country": country, "verificationType": 1,
+            "max": True, "maxPrice": float(cap)}
+    pending = (nonce, time.monotonic() + 180, body)
+    say(f"Один номер для Telegram, страна {country}, не дороже {cap:g} ₽.",
+        [[button(f"Подтвердить до {cap:g} ₽", "confirm:" + nonce)], *home()])
+
+def launch_confirm(nonce):
+    global pending
+    if not pending or not hmac.compare_digest(pending[0], nonce) or pending[1] <= time.monotonic():
+        say("Подтверждение уже использовано или истекло. Начни новую покупку.")
+        return
+    body = pending[2]
+    pending = None  # Never retry a purchase automatically, even on a timeout.
+    order = greedy("/activations/getNumber", body)
+    order_id = str(order["activationId"])
+    if len(last_orders) >= 32:
+        last_orders.pop(next(iter(last_orders)))
+    last_orders[order_id] = body
+    say(f"Номер: +{str(order['phone']).lstrip('+')}\nЦена: {order['price']} ₽\nАктивация: {order_id}",
+        [[button("Отменить этот номер", "cancel:" + order_id)],
+         [button(f"Купить ещё до {body['maxPrice']:g} ₽", "again:" + order_id)], *home()])
+
+def menu(update):
+    global custom_country
+    query = update.get("callback_query")
+    msg = query.get("message", {}) if query else update.get("message", {})
+    actor = (query or msg).get("from", {})
+    chat = msg.get("chat", {})
+    if not OWNER or actor.get("id") != OWNER or chat.get("id") != OWNER or chat.get("type") != "private":
+        return
+    # The command handler has its own deduplication for slash commands.
+    if not query:
+        text = msg.get("text", "").strip()
+        if text.startswith("/") and text.split()[0].split("@")[0] != "/start":
+            return handle(update)
+    uid = update.get("update_id")
+    if uid in seen:
+        return
+    if len(seen) > 2048:
+        seen.clear()
+    seen.add(uid)
+    try:
+        if not query:
+            if custom_country is not None and re.fullmatch(r"\d{1,3}(?:[.,]\d{1,2})?", text):
+                cap = Decimal(text.replace(",", "."))
+                if 0 < cap <= 100:
+                    choose_limit(custom_country, cap)
+                else:
+                    say("Введи лимит от 0,01 до 100 ₽.")
+            elif custom_country is not None and not text.startswith("/start"):
+                say("Пришли цену числом, например 6 или 5,90.")
+            else:
+                custom_country = None
+                say("Greedy SMS · Telegram")
+            return
+        try:
+            tg("answerCallbackQuery", {"callback_query_id": query["id"]})
+        except ApiError:
+            pass
+        action = query.get("data", "")
+        if action == "balance":
+            say(f"Баланс: {greedy('/users/getMe')['balance']} ₽")
+        elif action == "catalog" or re.fullmatch(r"filter:(5|6|10|25)", action):
+            custom_country = None
+            cutoff = int(action.split(":")[1]) if action.startswith("filter:") else None
+            prices = greedy("/activations/getListOfTopCountriesByService", {"service": "tg"})
+            countries = greedy("/activations/getCountries", {"page": 1, "pageSize": 100})["countries"]
+            names = {c["id"]: c["title"]["rus"] for c in countries}
+            rows = [[button(f"{names.get(x['country'], x['country'])} · от {x['price']:g} ₽", f"country:{x['country']}")]
+                    for x in sorted(prices, key=lambda x: (x["price"], x["country"])) if cutoff is None or x["price"] <= cutoff]
+            filters = [[button(f"До {n} ₽", f"filter:{n}") for n in (5, 6, 10, 25)]]
+            line = "Страны из каталога, от дешёвых к дорогим. Цена «от» не гарантирует наличие." if rows else "В каталоге нет стран с такой ценой."
+            say(line, [*filters, *rows, *home()])
+        elif re.fullmatch(r"country:\d{1,4}", action):
+            country = int(action.split(":")[1])
+            custom_country = None
+            rows = [[button(f"{price} ₽", f"cap:{country}:{price}") for price in row] for row in ((5, 6, 10), (15, 25, 50))]
+            say("Выбери максимальную цену за один номер:", [*rows, [button("Своя цена", f"custom:{country}")], *home()])
+        elif re.fullmatch(r"custom:\d{1,4}", action):
+            custom_country = int(action.split(":")[1])
+            say("Пришли лимит числом, например 6 или 5,90. Списание только после подтверждения.")
+        elif re.fullmatch(r"cap:\d{1,4}:(5|6|10|15|25|50)", action):
+            _, country, cap = action.split(":")
+            choose_limit(int(country), Decimal(cap))
+        elif re.fullmatch(r"confirm:[0-9a-f]{16}", action):
+            launch_confirm(action.split(":")[1])
+        elif re.fullmatch(r"(cancel|again):\d{1,20}", action):
+            verb, order_id = action.split(":")
+            body = last_orders.get(order_id)
+            if verb == "cancel":
+                result = greedy("/activations/setStatus", {"activationId": order_id, "status": "Cancel"})
+                rows = [[button(f"Купить ещё до {body['maxPrice']:g} ₽", "again:" + order_id)], *home()] if body else home()
+                say(f"Greedy SMS: {result['status']}", rows)
+            elif body:
+                choose_limit(body["country"], Decimal(str(body["maxPrice"])))
+            else:
+                say("Лимит этой покупки больше не сохранён. Выбери его заново.")
+    except ApiError as exc:
+        say("У Greedy SMS нет номера по этому лимиту." if str(exc) == "NO_NUMBERS" else f"Greedy SMS: {exc}")
+    except (KeyError, TypeError, ValueError):
+        say("Неожиданный ответ API. Перед повтором проверь активации в Greedy SMS.")
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -120,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             update = json.loads(self.rfile.read(size))
             self.answer(200)
-            handle(update)
+            menu(update)
         except (ApiError, ValueError, OSError):
             pass
 
@@ -133,7 +253,7 @@ def main():
         for delay in (0, 3, 10, 30, 60):
             time.sleep(delay)
             try:
-                tg("setWebhook", {"url": public_url + "/telegram", "secret_token": WEBHOOK, "allowed_updates": ["message"], "max_connections": 1})
+                tg("setWebhook", {"url": public_url + "/telegram", "secret_token": WEBHOOK, "allowed_updates": ["message", "callback_query"], "max_connections": 1})
                 print("Webhook registered", flush=True)
                 return
             except ApiError:
