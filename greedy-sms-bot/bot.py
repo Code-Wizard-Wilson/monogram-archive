@@ -33,6 +33,14 @@ def call(url, body=None, headers=None):
         except (ValueError, OSError):
             result = {}
         code = result.get("errorCode") or result.get("code") or exc.code
+        if str(code) == "409":
+            detail = str(result.get("message", "")).casefold()
+            if "no numbers" in detail or "нет номеров" in detail:
+                code = "NO_NUMBERS"
+            elif "insufficient balance" in detail or "недостаточно средств" in detail:
+                code = "INSUFFICIENT_BALANCE"
+            elif "in progress" in detail or "выполняется покупка" in detail:
+                code = "ACTIVATION_IN_PROGRESS"
         raise ApiError(str(code) if re.fullmatch(r"[A-Z0-9_]{1,60}", str(code)) else f"HTTP {exc.code}") from None
     except (URLError, OSError, ValueError):
         raise ApiError("Ответ не получен. Не повторяй покупку, пока не проверишь её в Greedy SMS.") from None
@@ -99,30 +107,102 @@ def handle(update):
     tg("sendMessage", {"chat_id": OWNER, "text": reply})
 
 
+
 last_orders = {}
-custom_country = None
+entry_mode = None
+chosen_service = "tg"
+labels = {"tg": "Telegram"}
+cached = {}
+conflicts = {
+    "NO_NUMBERS": "Нет номера по этому лимиту. Попробуй другой лимит или проверь позже.",
+    "INSUFFICIENT_BALANCE": "На балансе не хватает средств.",
+    "ACTIVATION_IN_PROGRESS": "Покупка уже обрабатывается. Проверь активации перед повтором.",
+    "API_PURCHASE_ATTEMPT_CONFLICT": "Слишком много незавершённых покупок. Проверь активации перед повтором.",
+    "409": "Greedy SMS отклонил действие, но не указал причину. Проверь активации перед повтором.",
+}
 
 def button(label, action):
     return {"text": label, "callback_data": action}
 
 def home():
-    return [[button("💳 Баланс", "balance"), button("📱 Купить номер", "catalog")]]
+    return [[button("💳 Баланс", "balance"), button("📱 Купить", "catalog")],
+            [button("🔎 Найти сервис", "find_service"), button("🌍 Найти страну", "find_country:" + chosen_service)]]
 
 def say(text, rows=None):
     tg("sendMessage", {"chat_id": OWNER, "text": text,
                        "reply_markup": {"inline_keyboard": home() if rows is None else rows}})
 
-def live_price(country):
-    data = greedy("/activations/getPrices", {"country": country, "service": "tg", "page": 1, "pageSize": 100})
+def catalog_rows(kind):
+    saved = cached.get(kind)
+    if saved and saved[0] > time.monotonic():
+        return saved[1]
+    key = "services" if kind == "getServices" else "countries"
+    records = []
+    for page in range(1, 16):
+        data = greedy("/activations/" + kind, {"page": page, "pageSize": 100})
+        records.extend(data[key])
+        if page >= int(data.get("totalPages", page)):
+            break
+    if kind == "getServices":
+        for item in records:
+            if isinstance(item.get("name"), str):
+                labels[str(item["id"])] = item["name"]
+    cached[kind] = (time.monotonic() + 600, records)
+    return records
+
+def norm(value):
+    return str(value).casefold().replace("ё", "е")
+
+def search_services(term):
+    q = norm(term)
+    if q in ("телеграм", "телега"):
+        q = "telegram"
+    matches = []
+    for row in catalog_rows("getServices"):
+        key, name = str(row["id"]), row.get("name") or str(row["id"])
+        if re.fullmatch(r"[a-zA-Z0-9_-]{1,18}", key) and (q in norm(name) or q == norm(key)):
+            matches.append((norm(name).find(q) != 0, len(str(name)), str(name), key))
+    rows = [[button(name[:55], f"service:{key}")] for _, _, name, key in sorted(matches)[:10]]
+    say("Подходящие сервисы:" if rows else "Ничего не нашёл. Попробуй название по-английски или код сервиса.", [*rows, *home()])
+
+def names_for_countries():
+    return {int(x["id"]): x.get("title", {}) for x in catalog_rows("getCountries")}
+
+def country_name(names, code):
+    value = names.get(code, {})
+    return value.get("rus") or value.get("eng") or str(code)
+
+def search_countries(service, term):
+    q = norm(term)
+    names = names_for_countries()
+    matches = [(k, v) for k, v in names.items()
+               if q == str(k) or any(q in norm(label) for label in v.values())]
+    rows = [[button(country_name(names, code)[:55], f"country:{service}:{code}")]
+            for code, _ in sorted(matches, key=lambda row: country_name(names, row[0]))[:12]]
+    say("Подходящие страны:" if rows else "Страну не нашёл. Попробуй другое написание или код.", [*rows, *home()])
+
+def show_catalog(service, cutoff=None):
+    prices = greedy("/activations/getListOfTopCountriesByService", {"service": service})
+    names = names_for_countries()
+    rows = [[button(f"{country_name(names, int(x['country']))} · от {x['price']:g} ₽",
+                    f"country:{service}:{x['country']}")]
+            for x in sorted(prices, key=lambda x: (x["price"], x["country"]))
+            if cutoff is None or x["price"] <= cutoff]
+    filters = [[button(f"До {n} ₽", f"filter:{service}:{n}") for n in (5, 6, 10, 25)]]
+    line = "Цены из каталога, от дешёвых. Остаток проверю перед покупкой." if rows else "В этом списке нет стран с такой ценой."
+    say(f"{labels.get(service, service)}: {line}", [*filters, *rows, *home()])
+
+def live_price(service, country):
+    data = greedy("/activations/getPrices", {"country": country, "service": service, "page": 1, "pageSize": 100})
     available = []
     for entry in data["countries"]:
         if int(entry["country"]) != country:
             continue
+        # getPrices is already filtered by service; the API may describe it by code or display name.
         for item in entry["services"]:
-            if item.get("name", "").strip().lower() not in {"tg", "telegram"}:
+            if norm(item.get("name", "")).strip() not in {norm(service), norm(labels.get(service, service)).strip()} and len(entry["services"]) != 1:
                 continue
-            offers = item.get("priceRange") or [item]
-            for offer in offers:
+            for offer in item.get("priceRange") or [item]:
                 try:
                     price = Decimal(str(offer["price"]))
                     if price.is_finite() and price > 0 and int(offer["count"]) > 0:
@@ -131,25 +211,26 @@ def live_price(country):
                     continue
     return min(available, default=None)
 
-def choose_limit(country, cap):
-    global pending, custom_country
+def choose_limit(service, country, cap):
+    global pending, entry_mode
     pending = None
-    custom_country = None
-    actual = live_price(country)
-    retry = [[button("Проверить снова", f"recheck:{country}:{cap:g}"),
-              button("Другой лимит", f"country:{country}")], *home()]
+    entry_mode = None
+    actual = live_price(service, country)
+    retry = [[button("Проверить снова", f"recheck:{service}:{country}:{cap:g}"),
+              button("Другой лимит", f"country:{service}:{country}")], *home()]
     if actual is None:
-        say(f"Greedy SMS не показывает доступных SMS-номеров для страны {country}. Ничего не куплено.", retry)
+        say("Greedy SMS не показывает доступных номеров для этой пары. Ничего не куплено.", retry)
         return
     if actual > cap:
-        say(f"По данным API, минимальная цена с остатком — {actual:g} ₽, это выше лимита {cap:g} ₽. Ничего не куплено.", retry)
+        say(f"Цена с остатком от {actual:g} ₽, выше лимита {cap:g} ₽. Ничего не куплено.", retry)
         return
     nonce = secrets.token_hex(8)
-    body = {"service": "tg", "country": country, "verificationType": 1,
+    body = {"service": service, "country": country, "verificationType": 1,
             "max": True, "maxPrice": float(cap)}
     pending = (nonce, time.monotonic() + 180, body)
-    say(f"Один SMS-номер для Telegram, страна {country}. Сейчас API показывает от {actual:g} ₽; лимит {cap:g} ₽. Наличие может измениться.",
-        [[button(f"Подтвердить до {cap:g} ₽", "confirm:" + nonce)], *home()])
+    say(f"{labels.get(service, service)} · {country_name(names_for_countries(), country)}\n"
+        f"API показывает от {actual:g} ₽. Один номер, лимит {cap:g} ₽.",
+        [[button(f"Купить до {cap:g} ₽", "confirm:" + nonce)], *home()])
 
 def launch_confirm(nonce):
     global pending
@@ -157,7 +238,7 @@ def launch_confirm(nonce):
         say("Подтверждение уже использовано или истекло. Начни новую покупку.")
         return
     body = pending[2]
-    pending = None  # Never retry a purchase automatically, even on a timeout.
+    pending = None
     order = greedy("/activations/getNumber", body)
     order_id = str(order["activationId"])
     if len(last_orders) >= 32:
@@ -168,14 +249,13 @@ def launch_confirm(nonce):
          [button(f"Купить ещё до {body['maxPrice']:g} ₽", "again:" + order_id)], *home()])
 
 def menu(update):
-    global custom_country
+    global entry_mode, chosen_service
     query = update.get("callback_query")
     msg = query.get("message", {}) if query else update.get("message", {})
     actor = (query or msg).get("from", {})
     chat = msg.get("chat", {})
     if not OWNER or actor.get("id") != OWNER or chat.get("id") != OWNER or chat.get("type") != "private":
         return
-    # The command handler has its own deduplication for slash commands.
     if not query:
         text = msg.get("text", "").strip()
         if text.startswith("/") and text.split()[0].split("@")[0] != "/start":
@@ -188,51 +268,62 @@ def menu(update):
     seen.add(uid)
     try:
         if not query:
-            if custom_country is not None and re.fullmatch(r"\d{1,3}(?:[.,]\d{1,2})?", text):
+            if text.startswith("/start") or not entry_mode:
+                entry_mode = None
+                say("Личный кабинет Greedy SMS")
+            elif not text or len(text) > 60:
+                say("Введи короткое название, код или сумму.")
+            elif entry_mode[0] == "service":
+                search_services(text)
+            elif entry_mode[0] == "country":
+                search_countries(entry_mode[1], text)
+            elif re.fullmatch(r"\d{1,3}(?:[.,]\d{1,2})?", text):
                 cap = Decimal(text.replace(",", "."))
                 if 0 < cap <= 100:
-                    choose_limit(custom_country, cap)
+                    choose_limit(entry_mode[1], entry_mode[2], cap)
                 else:
                     say("Введи лимит от 0,01 до 100 ₽.")
-            elif custom_country is not None and not text.startswith("/start"):
-                say("Пришли цену числом, например 6 или 5,90.")
             else:
-                custom_country = None
-                say("Greedy SMS · Telegram")
+                say("Пришли цену числом, например 6 или 5,90.")
             return
         try:
             tg("answerCallbackQuery", {"callback_query_id": query["id"]})
         except ApiError:
             pass
         action = query.get("data", "")
+        service_pattern = r"[a-zA-Z0-9_-]{1,18}"
         if action == "balance":
+            entry_mode = None
             say(f"Баланс: {greedy('/users/getMe')['balance']} ₽")
-        elif action == "catalog" or re.fullmatch(r"filter:(5|6|10|25)", action):
-            custom_country = None
-            cutoff = int(action.split(":")[1]) if action.startswith("filter:") else None
-            prices = greedy("/activations/getListOfTopCountriesByService", {"service": "tg"})
-            countries = greedy("/activations/getCountries", {"page": 1, "pageSize": 100})["countries"]
-            names = {c["id"]: c["title"]["rus"] for c in countries}
-            rows = [[button(f"{names.get(x['country'], x['country'])} · от {x['price']:g} ₽", f"country:{x['country']}")]
-                    for x in sorted(prices, key=lambda x: (x["price"], x["country"])) if cutoff is None or x["price"] <= cutoff]
-            filters = [[button(f"До {n} ₽", f"filter:{n}") for n in (5, 6, 10, 25)]]
-            line = "Страны из каталога, от дешёвых к дорогим. Цена «от» не гарантирует наличие." if rows else "В каталоге нет стран с такой ценой."
-            say(line, [*filters, *rows, *home()])
-        elif re.fullmatch(r"country:\d{1,4}", action):
-            country = int(action.split(":")[1])
-            custom_country = None
-            rows = [[button(f"{price} ₽", f"cap:{country}:{price}") for price in row] for row in ((5, 6, 10), (15, 25, 50))]
-            say("Выбери максимальную цену за один номер:", [*rows, [button("Своя цена", f"custom:{country}")], *home()])
-        elif re.fullmatch(r"custom:\d{1,4}", action):
-            custom_country = int(action.split(":")[1])
-            say("Пришли лимит числом, например 6 или 5,90. Списание только после подтверждения.")
-        elif re.fullmatch(r"cap:\d{1,4}:(5|6|10|15|25|50)", action):
-            _, country, cap = action.split(":")
-            choose_limit(int(country), Decimal(cap))
-        elif re.fullmatch(r"recheck:\d{1,4}:\d{1,3}(?:\.\d{1,2})?", action):
-            _, country, limit = action.split(":")
-            if 0 < Decimal(limit) <= 100:
-                choose_limit(int(country), Decimal(limit))
+        elif action == "find_service":
+            entry_mode = ("service",)
+            say("Введи часть названия сервиса, например Telegram или tg.")
+        elif re.fullmatch(r"find_country:" + service_pattern, action):
+            entry_mode = ("country", action.split(":")[1])
+            say("Введи часть названия страны по-русски или по-английски, либо код страны.")
+        elif action == "catalog":
+            entry_mode = None
+            show_catalog(chosen_service)
+        elif re.fullmatch(r"service:" + service_pattern, action):
+            entry_mode = None
+            chosen_service = action.split(":")[1]
+            show_catalog(chosen_service)
+        elif re.fullmatch(r"filter:" + service_pattern + r":(5|6|10|25)", action):
+            _, service, cap = action.split(":")
+            show_catalog(service, int(cap))
+        elif re.fullmatch(r"country:" + service_pattern + r":\d{1,4}", action):
+            _, service, country = action.split(":")
+            entry_mode = None
+            rows = [[button(f"{n} ₽", f"cap:{service}:{country}:{n}") for n in row] for row in ((5, 6, 10), (15, 25, 50))]
+            say("Выбери предел цены за один номер:", [*rows, [button("Своя цена", f"custom:{service}:{country}")], *home()])
+        elif re.fullmatch(r"custom:" + service_pattern + r":\d{1,4}", action):
+            _, service, country = action.split(":")
+            entry_mode = ("price", service, int(country))
+            say("Пришли лимит числом, например 6 или 5,90.")
+        elif re.fullmatch(r"(cap|recheck):" + service_pattern + r":\d{1,4}:\d{1,3}(?:\.\d{1,2})?", action):
+            _, service, country, cap = action.split(":")
+            if 0 < Decimal(cap) <= 100:
+                choose_limit(service, int(country), Decimal(cap))
         elif re.fullmatch(r"confirm:[0-9a-f]{16}", action):
             launch_confirm(action.split(":")[1])
         elif re.fullmatch(r"(cancel|again):\d{1,20}", action):
@@ -241,15 +332,18 @@ def menu(update):
             if verb == "cancel":
                 result = greedy("/activations/setStatus", {"activationId": order_id, "status": "Cancel"})
                 rows = [[button(f"Купить ещё до {body['maxPrice']:g} ₽", "again:" + order_id)], *home()] if body else home()
-                say(f"Greedy SMS: {result['status']}", rows)
+                say("Активация отменена." if result["status"] == "ACCESS_CANCEL" else f"Greedy SMS: {result['status']}", rows)
             elif body:
-                choose_limit(body["country"], Decimal(str(body["maxPrice"])))
+                choose_limit(body["service"], body["country"], Decimal(str(body["maxPrice"])))
             else:
-                say("Лимит этой покупки больше не сохранён. Выбери его заново.")
+                say("Старая цена больше не сохранена. Выбери новый лимит.")
+        else:
+            say("Это кнопка из старого меню. Открой новое через «Купить».")
     except ApiError as exc:
-        say("У Greedy SMS нет номера по этому лимиту." if str(exc) == "NO_NUMBERS" else f"Greedy SMS: {exc}")
+        say(conflicts.get(str(exc), f"Greedy SMS: {exc}"))
     except (KeyError, TypeError, ValueError):
         say("Неожиданный ответ API. Перед повтором проверь активации в Greedy SMS.")
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
